@@ -1,0 +1,150 @@
+# System Design: Course Rating System
+
+A learner rates a course from **1 to 5 stars**, and each course page shows the **average rating**.
+
+**Twist compared to a counter:** the number on screen is an **average**, not a count. So we store the **sum** and the **count**, and calculate the average from them.
+
+**Progress:** Step 1, flows, API, database and math steps 1 to 3 done | Math steps 4 to 9, Step 3 and Step 4 pending
+
+---
+
+## Problem Assumptions
+* 20,000 courses get new ratings per day
+* Each course gets 25 new ratings per day (**ratings are the write**)
+* Read:Write ratio = 100:1
+* 1 server = 100 QPS
+* Bytes per record: not given, estimate it
+* Retention = 1 year
+* 1 shard = 500 GB or 1,000 writes/sec
+* 2% of ratings trigger a spam-check job, 3 sec each
+* Cache = 20% of the last 7 days' data
+
+---
+
+## Step 1: Understand the Problem & Establish Scope
+
+**Functional Requirements:**
+* Users can give a course a rating of 1 to 5 stars.
+* Users can change their rating later.
+* Users can view the average rating of a course.
+* One rating per user per course.
+
+**Non-Functional Requirements:**
+* **Scale (Writes):** 20,000 courses x 25 ratings = 500,000 new ratings per day.
+* **Traffic Pattern (Reads):** 100:1 read-to-write ratio (read-heavy).
+* **Availability:** Highly available. The course page must always load.
+* **Consistency:** Eventual consistency is acceptable (an average that is 1 second old is fine).
+* **Latency:** under 200 ms.
+* **Platforms:** web and mobile.
+
+---
+
+## Step 2a: High-Level Design & API
+
+### Architecture Flows
+* **Write Flow (Give a rating):** User → DNS → Load Balancer → Web Server → Database → Cache
+    * *Database:* add a row to `course_ratings` and update `rating_sum` and `rating_count`.
+    * *Cache:* update the cached average.
+* **Read Flow (View average):** User → DNS → Load Balancer → Web Server → Cache
+    * *Cache Hit:* Return the average immediately.
+    * *Cache Miss:* Fetch from Database → Save to Cache → Return to user.
+* **Write Flow (Change my rating):** User → DNS → Load Balancer → Web Server → Database → Cache
+    * *Database:* update the row, then `rating_sum = rating_sum - old_stars + new_stars`. The count stays the same.
+
+**Why this order?** Writes go database first, then cache, so the cache never holds something that isn't real. Reads go cache first, because it is much faster.
+
+### API Design
+
+**1. Give a rating (write)**
+```
+POST /v1/courses/{course_id}/rating
+Headers: auth_token
+Body: { "stars": 4 }
+Response:
+{ "success": true, "course_id": "c101", "average_rating": 4.3, "total_ratings": 1201 }
+```
+*The body has `stars` because the server doesn't know what the learner chose. The course comes from the path, and the user from `auth_token`.*
+
+**2. Change my rating (write)**
+```
+PATCH /v1/courses/{course_id}/rating
+Headers: auth_token
+Body: { "stars": 5 }
+Response:
+{ "success": true, "course_id": "c101", "average_rating": 4.3, "total_ratings": 1200 }
+```
+
+**3. View the average (read)**
+```
+GET /v1/courses/{course_id}/rating
+Response:
+{ "course_id": "c101", "average_rating": 4.3, "total_ratings": 1200 }
+```
+*No `success` and no `auth_token`, because it is a public read.*
+
+---
+
+## Step 2b: Database Design
+
+**Table 1: `course_rating_summary` (the notice board, fast read)**
+
+| Column | Type | Example |
+|---|---|---|
+| course_id | string (primary key) | "c101" |
+| rating_sum | integer | 5160 |
+| rating_count | integer | 1200 |
+
+*Average = rating_sum / rating_count = 5160 / 1200 = 4.3.*
+
+**Table 2: `course_ratings` (the register, the details)**
+
+| Column | Type | Example |
+|---|---|---|
+| rating_id | string (primary key) | "r88" |
+| course_id | string | "c101" |
+| user_id | string | "u789" |
+| stars | integer | 4 |
+| created_at | timestamp | 2026-12-03 10:15:00 |
+
+```
+UNIQUE(course_id, user_id)    -- one rating per learner per course
+```
+
+---
+
+## Step 2c: Back-of-the-Envelope Math
+
+| # | Calculation | Result |
+|---|---|---|
+| 1 | Writes/day = 20,000 x 25 | **500,000** |
+| 2 | Average write QPS = 500,000 / 86,400 | **5.79** |
+| 2 | Peak write QPS = 2 x 5.79 | **11.57** |
+| 3 | Average read QPS = 5.79 x 100 | **578.7** |
+| 3 | Peak read QPS = 2 x 578.7 | **1,157.4** |
+| 4 | Bytes per rating | TODO |
+| 5 | Web servers | TODO |
+| 6 | Storage per day and total | TODO |
+| 7 | DB shards (both limits) | TODO |
+| 8 | Workers | TODO |
+| 9 | Cache size | TODO |
+
+---
+
+## Step 3: Deep Dive
+
+TODO: two servers update `rating_sum` and `rating_count` at the same moment (race condition), and the same user rates twice at once.
+
+---
+
+## Step 4: Wrap-Up
+
+TODO: bottlenecks, failure handling, monitoring, 10x scale.
+
+---
+
+## What I Got Wrong and Learned
+* **Which number is the write:** 20,000 is the number of courses, not ratings. The real write is 20,000 x 25.
+* **Average then peak:** average write x ratio = average read, then x 2 once for peak.
+* **Path words:** choose the right thing and action. A course is `/courses/{course_id}`, not `/posts/`.
+* **UNIQUE rule:** who + what they acted on, never the row's own ID.
+* **Body:** only send what the server doesn't already know (here, the stars).
