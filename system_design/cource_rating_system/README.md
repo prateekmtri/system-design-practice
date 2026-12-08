@@ -148,3 +148,10 @@ TODO: bottlenecks, failure handling, monitoring, 10x scale.
 * **Path words:** choose the right thing and action. A course is `/courses/{course_id}`, not `/posts/`.
 * **UNIQUE rule:** who + what they acted on, never the row's own ID.
 * **Body:** only send what the server doesn't already know (here, the stars).
+
+| 4 | Bytes per rating: 8 + 8 + 8 + 4 + 8 = 36 raw, x1.5 | **~50 bytes** |
+| 5 | Web servers = ceil(1,157.4 / 100) | **12** |
+| 6 | Storage/day = 500,000 x 50 B = 25 MB. Total = 25 MB x 365 | **~9.1 GB** |
+| 7 | Shards = max(ceil(9.1 / 500), ceil(11.57 / 1,000)) | **1** |
+| 8 | Job rate = 2% x 11.57 = 0.23/sec. Workers = ceil(0.23 x 3) | **1** |
+| 9 | Hot data = 25 MB x 7 = 175 MB. Cache = 20% x 175 MB | **~35 MB** |
