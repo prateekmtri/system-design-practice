@@ -155,3 +155,19 @@ TODO: bottlenecks, failure handling, monitoring, 10x scale.
 | 7 | Shards = max(ceil(9.1 / 500), ceil(11.57 / 1,000)) | **1** |
 | 8 | Job rate = 2% x 11.57 = 0.23/sec. Workers = ceil(0.23 x 3) | **1** |
 | 9 | Hot data = 25 MB x 7 = 175 MB. Cache = 20% x 175 MB | **~35 MB** |
+
+## Step 3: Deep Dive
+
+**Problem 1: two learners rate at the same moment (race condition)**
+`rating_sum = 100`, `rating_count = 25`. Priya (5 stars) and Rahul (3 stars) rate together. Both servers read 100 and 25. One writes 105 and 26, the other writes 103 and 26. The last write wins, so one rating is lost. The correct result is 108 and 27.
+
+**Fix:** one atomic database update.
+UPDATE course_rating_summary SET rating_sum = rating_sum + 5, rating_count = rating_count + 1 WHERE course_id = 'c101'
+
+**Problem 2: the same user rates twice at once (double tap)**
+**Fix:** UNIQUE(course_id, user_id) on course_ratings. The second insert fails.
+
+**Problem 3: changing a rating**
+rating_sum = rating_sum - old_stars + new_stars, and the count stays the same.
+
+**Lesson:** let the database enforce correctness instead of coordinating it in app code. This is the same lesson as Like Counter (atomic increment) and Poll (UNIQUE constraint).
