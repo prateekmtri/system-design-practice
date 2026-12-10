@@ -171,3 +171,18 @@ UPDATE course_rating_summary SET rating_sum = rating_sum + 5, rating_count = rat
 rating_sum = rating_sum - old_stars + new_stars, and the count stays the same.
 
 **Lesson:** let the database enforce correctness instead of coordinating it in app code. This is the same lesson as Like Counter (atomic increment) and Poll (UNIQUE constraint).
+
+## Step 4: Wrap-Up
+
+**Bottleneck:** reads. 12 web servers are needed because read QPS is 100x the write QPS. Storage, shards, workers and cache are all small.
+
+**Failures:**
+* Cache crashes: reads go to the database, then refill the cache (cold cache). Pages are slower and the database load jumps.
+* Database crashes: cached pages can still be read, but rating stops, because writes go to the database first. Fix: a replica with failover.
+* Web server crashes: the load balancer sends traffic to the other servers.
+* Spam-check worker crashes: the job stays in the queue and retries.
+
+**Monitoring:** latency (under 200 ms), error rate, cache hit rate. Also QPS, database CPU and queue length.
+If the cache hit rate falls from 95% to 20%, database load rises about 16 times, so alert early.
+
+**10x scale:** about 116 web servers, a bigger cache and database read replicas. Still 1 shard, because writes (115.7 per sec) and storage (about 91 GB) stay under the limits.
